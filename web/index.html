@@ -689,6 +689,16 @@ dialog::backdrop{background:rgba(14,12,11,.42);animation:fadein .16s ease}
 .dlg{padding:24px;width:450px;max-width:100%;display:flex;flex-direction:column;gap:14px}
 .dlg h2{font-size:18px;font-weight:600;color:var(--brand-ink)}
 .dlg-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.device-dlg{width:min(760px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;padding:22px}
+.device-head{display:flex;align-items:center;gap:12px;margin-bottom:8px}.device-head h2{font-size:19px;color:var(--brand-ink);flex:1}
+.device-note{font-size:13px;color:var(--dim);line-height:1.55;margin:0 0 16px}
+.device-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.device-card{min-width:0;border:1px solid var(--line);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:8px}
+.device-card h3{font-size:14px;line-height:1.35;overflow-wrap:anywhere;color:var(--brand-ink)}
+.device-card video{width:100%;max-height:360px;background:#17110E;border-radius:8px}.device-card video[hidden]{display:none}
+.device-card .device-meta{font-size:12px;color:var(--faint)}
+.device-card .device-actions{display:flex;gap:7px;flex-wrap:wrap}
+.device-empty{padding:24px;border:1px dashed var(--line-2);border-radius:var(--r);color:var(--dim);text-align:center}
 .editor{display:grid;grid-template-columns:minmax(240px,340px) minmax(300px,450px);max-height:calc(100vh - 48px)}
 .editor .stage{background:#17110E;display:grid;place-items:center;position:relative;min-height:320px}
 .editor video,.editor .stage img{width:100%;max-height:calc(100vh - 48px);aspect-ratio:9/16;object-fit:contain;display:block}
@@ -2262,6 +2272,7 @@ textarea.cpg-in{height:auto;padding:8px 12px;resize:vertical}.cpg-in:focus{borde
 <dialog id="clipdlg"></dialog>
 <dialog id="formdlg"></dialog>
 <dialog id="schdlg" aria-label="Scheduled post"></dialog>
+<dialog id="devicedlg" aria-label="Clips saved on this device"></dialog>
 <input type="file" id="file" accept="video/*" multiple hidden>
 <div id="toasts" role="status" aria-live="polite" popover="manual"></div>
 <div class="pop" id="bellpop" role="dialog" aria-label="Notifications" hidden></div>
@@ -2519,6 +2530,61 @@ const D = {jid:null, cid:null, sig:""};
 const creatorId = () => S.view.startsWith("c:") ? S.view.slice(2) : null;
 const creator = () => S.creators.find(c => c.id === creatorId());
 const jobOf = id => S.jobs.find(j => j.id === id);
+
+/* Finished clips saved here stay in this browser on this device. */
+let DEVICE_DB = null, DEVICE_INDEX = [], DEVICE_PLAYER_URLS = [];
+const DEVICE_CLIP_IDS = new Set();
+const deviceOwner = () => String(S.status.user?.id || "local");
+const deviceClipKey = (jid, cid) => `${deviceOwner()}|${jid}|${cid}`;
+function deviceDb() {
+  if (DEVICE_DB) return DEVICE_DB;
+  if (!window.indexedDB) return Promise.reject(new Error("This browser does not support local clip storage."));
+  DEVICE_DB = new Promise((resolve, reject) => {
+    const req = indexedDB.open("masterclipper-device-clips", 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      const store = db.objectStoreNames.contains("clips") ? req.transaction.objectStore("clips") : db.createObjectStore("clips", {keyPath:"id"});
+      if (!store.indexNames.contains("owner")) store.createIndex("owner", "owner", {unique:false});
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("Could not open local clip storage."));
+  });
+  return DEVICE_DB;
+}
+function deviceRequest(mode, method, value) {
+  return deviceDb().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction("clips", mode), store = tx.objectStore("clips");
+    const req = method === "getMine" ? store.index("owner").getAll(value) : store[method](value);
+    let result;
+    req.onsuccess = () => { result = req.result; };
+    req.onerror = () => reject(req.error || new Error("Could not read local clips."));
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error("Could not save the clip on this device."));
+  }));
+}
+async function loadDeviceIndex() {
+  DEVICE_INDEX = await deviceRequest("readonly", "getMine", deviceOwner());
+  DEVICE_CLIP_IDS.clear(); DEVICE_INDEX.forEach(c => DEVICE_CLIP_IDS.add(c.id));
+}
+function deviceClipsBar() {
+  const n = DEVICE_INDEX.length;
+  return `<button class="btn appsbtn" data-device-action="library" title="Clips saved in this browser">${ic("folder")}On this device${n ? ` · ${n}` : ""}</button>`;
+}
+function closeDeviceLibrary() {
+  DEVICE_PLAYER_URLS.forEach(url => URL.revokeObjectURL(url)); DEVICE_PLAYER_URLS = [];
+  $$("#devicedlg video").forEach(v => { v.pause(); v.removeAttribute("src"); v.load(); });
+}
+async function openDeviceLibrary() {
+  await loadDeviceIndex();
+  const d = $("#devicedlg"), rows = [...DEVICE_INDEX].sort((a,b) => b.savedAt - a.savedAt);
+  d.innerHTML = `<div class="device-dlg"><header class="device-head"><h2>Clips saved on this device</h2><button class="btn sm icon ghost" type="button" data-device-action="close" aria-label="Close">${ic("x")}</button></header>
+    <p class="device-note">These copies stay in this browser on this device. They do not sync to other devices. Clearing this browser’s site data can remove them.</p>
+    ${rows.length ? `<div class="device-list">${rows.map(c => `<article class="device-card"><h3>${esc(c.title || c.filename || "Saved clip")}</h3><span class="device-meta">${esc(c.jobTitle || "Video clip")} · Saved ${new Date(c.savedAt).toLocaleDateString()}</span>
+      <video controls preload="none" playsinline data-device-preview="${esc(encodeURIComponent(c.id))}" aria-label="Preview ${esc(c.title || c.filename || "clip")}" hidden></video>
+      <div class="device-actions"><button class="btn sm" type="button" data-device-action="play" data-id="${esc(encodeURIComponent(c.id))}">${ic("play")}Preview</button><button class="btn sm" type="button" data-device-action="download" data-id="${esc(encodeURIComponent(c.id))}">${ic("down")}Download</button><button class="btn sm ghost" type="button" data-device-action="remove" data-id="${esc(encodeURIComponent(c.id))}">${ic("trash")}Remove copy</button></div></article>`).join("")}</div>` : `<div class="device-empty">No clips saved here yet. On a finished clip, choose “Save on this device”.</div>`}
+    <div class="dlg-foot"><button class="btn" type="button" data-device-action="close">Done</button></div></div>`;
+  d.showModal();
+}
 
 /* ============================================================ shell */
 function aiCard() {
@@ -2855,7 +2921,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
   if (S.view === "overview" || S.view === "library") {
     act = "";
   }
-  act = `${appsBar()}${act}`;   // on every page, before the page's own buttons
+  act = `${appsBar()}${deviceClipsBar()}${act}`;   // on every page, before the page's own buttons
   const me = S.status.user;
   const kk = S.status.ai;
   const up = S.status.update;
@@ -4032,6 +4098,7 @@ const clipDots = c => {
   return `<span class="cdots">${ps.map(p => `<span class="cpb ${p.status === "posted" ? "ok" : p.status === "failed" ? "bad" : "wait"}" title="${esc(`${APPS_BAR[p.platform]?.[0] || ""} · ${p.status}`)}">${schPlat(p.platform)}</span>`).join("")}</span>`; };
 function clipHtml(j, c) {
   const m = `/media/${j.id}/`, a = `data-j="${j.id}" data-c="${esc(c.id)}"`;
+  const deviceSaved = DEVICE_CLIP_IDS.has(deviceClipKey(j.id, c.id));
   const body = c.status === "done" ? `<img src="${m}${esc(c.cover)}?v=${c.version}" alt="" loading="lazy"><span class="veil"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.86l10.2-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6Z" fill="currentColor"/></svg></span></span>`
     : c.status === "error" ? `<span class="making" style="animation:none;color:var(--bad);background:var(--bad-soft)">Could not make this clip. Open it to try again.</span>`
     : `<span class="making">${c.status === "rendering" ? "Making this clip…" : "Waiting its turn…"}</span>`;
@@ -4044,7 +4111,7 @@ function clipHtml(j, c) {
       ${c.status === "done" ? clipWhere(c) : ""}
       <div class="clip-foot">
         ${busyClip ? "" : `<label class="selck" title="Select this clip"><input type="checkbox" data-sel="${key}" ${sel().has(key) ? "checked" : ""} aria-label="Select this clip"></label>`}
-        ${c.status === "done" ? `<a class="btn sm icon ghost" href="${m}${esc(c.file)}?download=1" title="Download" aria-label="Download">${ic("down")}</a>` : ""}
+        ${c.status === "done" ? `<button class="btn sm icon ghost" type="button" data-device-action="save" ${a} ${deviceSaved ? "disabled" : ""} title="${deviceSaved ? "Saved on this device" : "Save on this device"}" aria-label="${deviceSaved ? "Saved on this device" : "Save on this device"}">${ic(deviceSaved ? "check" : "folder")}</button><a class="btn sm icon ghost" href="${m}${esc(c.file)}?download=1" title="Download" aria-label="Download">${ic("down")}</a>` : ""}
         <button class="btn sm icon ghost" data-act="copy" ${a} title="Copy post text" aria-label="Copy post text">${ic("copy")}</button>
         ${busyClip ? "" : `<button class="btn sm icon ghost" data-act="delclip" ${a} title="Delete this clip" aria-label="Delete this clip">${ic("trash")}</button>`}
         <span class="grow"></span>
@@ -6264,6 +6331,55 @@ document.addEventListener("change", async e => {
   saveCreator(true);
 });
 
+$("#devicedlg").addEventListener("close", closeDeviceLibrary);
+document.addEventListener("click", async e => {
+  const b = e.target.closest?.("[data-device-action]"); if (!b) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const action = b.dataset.deviceAction, id = b.dataset.id ? decodeURIComponent(b.dataset.id) : "";
+  try {
+    if (action === "close") return $("#devicedlg").close();
+    if (action === "library") return await openDeviceLibrary();
+    if (action === "save") {
+      const j = jobOf(b.dataset.j), c = j?.clips?.find(x => String(x.id) === String(b.dataset.c));
+      if (!j || !c || c.status !== "done") throw new Error("This finished clip is no longer available.");
+      const key = deviceClipKey(j.id, c.id);
+      if (DEVICE_CLIP_IDS.has(key)) return toast("This clip is already saved on this device.", "ok");
+      b.disabled = true;
+      const res = await fetch(`/media/${encodeURIComponent(j.id)}/${encodeURIComponent(c.file)}`);
+      if (!res.ok) throw new Error(res.status === 401 ? "Please sign in again." : "Could not download the finished clip.");
+      const blob = await res.blob();
+      if (!blob.size) throw new Error("The finished clip was empty.");
+      const filename = String(c.file || "clip.mp4").split(/[\\/]/).pop() || "clip.mp4";
+      await deviceRequest("readwrite", "put", {id:key, owner:deviceOwner(), jid:j.id, cid:c.id, filename, title:c.title || c.hook || filename, jobTitle:j.name || j.title || "Video clip", duration:Math.max(0, (c.end || 0) - (c.start || 0)), savedAt:Date.now(), blob});
+      try { await navigator.storage?.persist?.(); } catch {}
+      await loadDeviceIndex(); render(); toast("Clip saved in this browser on this device.", "ok");
+      if (await ask("Remove the server clip copy?", "Your device copy is saved. This removes only the rendered clip from the server; the source video and job stay there.", "Remove server copy", true)) {
+        await send(`/api/jobs/${encodeURIComponent(j.id)}/clips/${encodeURIComponent(c.id)}`, {}, "DELETE");
+        await tick(); toast("Server clip copy removed.", "ok");
+      }
+      return;
+    }
+    if (action === "play") {
+      const rec = DEVICE_INDEX.find(x => x.id === id); if (!rec) throw new Error("That local clip could not be found.");
+      const v = $(`[data-device-preview="${esc(encodeURIComponent(id))}"]`, $("#devicedlg"));
+      if (!v) return;
+      if (!v.src) { const url = URL.createObjectURL(rec.blob); DEVICE_PLAYER_URLS.push(url); v.src = url; v.hidden = false; }
+      await v.play(); return;
+    }
+    if (action === "download") {
+      const rec = DEVICE_INDEX.find(x => x.id === id); if (!rec) throw new Error("That local clip could not be found.");
+      const url = URL.createObjectURL(rec.blob), a = document.createElement("a"); a.href = url; a.download = rec.filename || "clip.mp4"; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); return;
+    }
+    if (action === "remove") {
+      const rec = DEVICE_INDEX.find(x => x.id === id); if (!rec) return;
+      if (!await ask("Remove this device copy?", "This removes the copy saved in this browser. It does not change server files.", "Remove copy", true)) return;
+      await deviceRequest("readwrite", "delete", id); await loadDeviceIndex(); render();
+      if ($("#devicedlg").open) await openDeviceLibrary();
+      return toast("Device copy removed.", "ok");
+    }
+  } catch (err) { toast(err.message || "Could not use local clip storage.", "bad"); }
+}, true);
+
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   const a = b.dataset.act, d = b.dataset;
@@ -6831,6 +6947,7 @@ $("#main").addEventListener("scroll", () => $(".topbar").classList.toggle("stuck
   if (q.get("verify_error")) { history.replaceState(null, "", location.pathname); setTimeout(() => toast(q.get("verify_error"), "bad"), 300); }
   if (location.pathname.startsWith("/app/")) { const [v, tab] = fromPath(location.pathname); S.view = v; S.ctab = tab; }  // the address decides, before anything loads
   await tick();
+  try { await loadDeviceIndex(); } catch {}
   { const [v, tab] = location.pathname.startsWith("/app/") ? fromPath(location.pathname) : ["overview", "clips"]; go(v, tab, true); remember(S.view, S.ctab, "replace"); }
   try {  // a link pasted on the home page before signing up
     const link = sessionStorage.getItem("peakcut_link");
