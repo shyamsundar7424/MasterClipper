@@ -173,8 +173,8 @@ class Gate:
                 return await deny(404, "Not Found")
             user = auth._local or await run_in_threadpool(auth.local_user)
         if admin_area:
-            # The admin area does not exist for anyone else: same "not found" whether signed out or a normal user.
-            if not user or not user.is_admin:
+            # The admin area is disabled when this is a single shared workspace without accounts.
+            if not config.ACCOUNTS or not user or not user.is_admin:
                 return await deny(404, "Not Found")
             if method not in ("GET", "HEAD"):
                 # changes must come from our own pages: the browser has to say so, and it has to match
