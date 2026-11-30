@@ -1,0 +1,6 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MasterClipper">
+  <rect x="3" y="3" width="58" height="58" rx="18" fill="#F47B35"/>
+  <circle cx="23" cy="43" r="6" stroke="white" stroke-width="3.4"/>
+  <circle cx="43" cy="43" r="6" stroke="white" stroke-width="3.4"/>
+  <path d="M27.5 38.5 45 17M38.5 38.5 19 17" stroke="white" stroke-width="3.4" stroke-linecap="round"/>
+</svg>

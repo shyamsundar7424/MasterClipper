@@ -1,0 +1,8 @@
+<svg width="250" height="48" viewBox="0 0 250 48" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title">
+  <title id="title">MasterClipper</title>
+  <rect x="4" y="4" width="40" height="40" rx="12" fill="#F47B35"/>
+  <circle cx="16" cy="32" r="4" stroke="white" stroke-width="2.4"/>
+  <circle cx="31" cy="32" r="4" stroke="white" stroke-width="2.4"/>
+  <path d="M18.8 29.1 32 14M28.2 29.1 15 14" stroke="white" stroke-width="2.4" stroke-linecap="round"/>
+  <text x="55" y="32" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#211813">Master<tspan fill="#F47B35">Clipper</tspan></text>
+</svg>
